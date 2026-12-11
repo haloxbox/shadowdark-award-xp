@@ -5,6 +5,7 @@
       "Action": "Award",
       "Reason": "Reason",
       "Message": "The Party has been awarded {award} XP for {description}.",
+      "MessageNoDescription": "The Party has been awarded {award} XP.",
       "NoDestinations": "The Party has no members",
       "NotGMError": "The /award command is only available to GMs.",
       "UnrecognizedWarning": "Unable to parse {commands}. The /award command should in the syntax '/award 1 Reason'.",

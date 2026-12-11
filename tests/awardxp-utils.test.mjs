@@ -43,7 +43,11 @@ globalThis.foundry = {
 globalThis.CONFIG = { TextEditor: { enrichers: [] } };
 globalThis.CONST = { CHAT_MESSAGE_STYLES: { OTHER: 0 } };
 globalThis.document = { body: { addEventListener: () => undefined } };
-globalThis.renderTemplate = async () => "rendered award message";
+let renderedTemplateContext;
+globalThis.renderTemplate = async (_template, context) => {
+  renderedTemplateContext = context;
+  return "rendered award message";
+};
 let createdChatMessage;
 globalThis.ChatMessage = {
   getSpeaker: () => ({ alias: "Award XP" }),
@@ -55,7 +59,11 @@ globalThis.ChatMessage = {
 globalThis.game = {
   folders: [],
   user: { isGM: true },
-  i18n: { format: (_key, data) => `${data.award} XP: ${data.description}` },
+  i18n: {
+    format: (key, data) => key.endsWith("MessageNoDescription")
+      ? `The Party has been awarded ${data.award} XP.`
+      : `The Party has been awarded ${data.award} XP for ${data.description}.`,
+  },
   settings: { register: () => undefined },
 };
 globalThis.ui = { notifications: { error: () => undefined, warn: () => undefined } };
@@ -249,9 +257,19 @@ describe("Award.awardXP", () => {
 });
 
 describe("Award.displayAwardMessages", () => {
+  it("formats awards with and without a description", async () => {
+    await Award.displayAwardMessages(5, "Treasure", []);
+    assert.equal(renderedTemplateContext.message, "The Party has been awarded 5 XP for Treasure.");
+
+    await Award.displayAwardMessages(1, undefined, []);
+    assert.equal(renderedTemplateContext.message, "The Party has been awarded 1 XP.");
+
+    await Award.displayAwardMessages(1, "   ", []);
+    assert.equal(renderedTemplateContext.message, "The Party has been awarded 1 XP.");
+  });
+
   it("sets the chat style without overriding the system message type", async () => {
     await Award.displayAwardMessages(5, "Treasure", []);
-
     assert.equal(createdChatMessage.style, CONST.CHAT_MESSAGE_STYLES.OTHER);
     assert.equal(Object.hasOwn(createdChatMessage, "type"), false);
     assert.equal(createdChatMessage.content, "rendered award message");

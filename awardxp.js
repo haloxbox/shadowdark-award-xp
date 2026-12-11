@@ -214,9 +214,12 @@ class Award extends FormApplication {
   * @param {array[actors]} destinations  text description to be displayed in chatMessage.
   */
   static async displayAwardMessages(amount, description, destinations) {
+    const trimmedDescription = description?.trim();
+    const message = trimmedDescription
+      ? game.i18n.format("ShadowdarkAXP.Award.Message", { award: amount, description: trimmedDescription })
+      : game.i18n.format("ShadowdarkAXP.Award.MessageNoDescription", { award: amount });
     const context = {
-      message: game.i18n.format("ShadowdarkAXP.Award.Message",
-        { award: amount, description: description }),
+      message: message,
       destinations: destinations
     }
     const content = await renderTemplate("modules/shadowdark-award-xp/templates/chat/party.hbs", context);
