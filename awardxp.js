@@ -1,3 +1,5 @@
+import { parseAwardCommand, parseEnricherConfig } from "./awardxp-utils.mjs";
+
 /* -------------------------------------------- */
 /*  Constants                                   */
 /* -------------------------------------------- */
@@ -38,6 +40,7 @@ Hooks.once("init", async () => {
   }
   registerCustomEnrichers();
   registerWorldSettings();
+  registerAwardChatCommand();
 
 });
 
@@ -47,7 +50,26 @@ Hooks.once("ready", async () => {
 });
 
 
-Hooks.on("chatMessage", (app, message, data) => game.shadowdark_awardxp.Award.chatMessage(message));
+function registerAwardChatCommand() {
+  const ChatLog = foundry.applications?.sidebar?.tabs?.ChatLog ?? globalThis.ChatLog;
+  const pattern = /^\/award(?:\s+.*)?$/i;
+
+  if (ChatLog?.CHAT_COMMANDS) {
+    ChatLog.CHAT_COMMANDS.award = {
+      rgx: pattern,
+      fn: async (_command, match) => {
+        await Award.handleAward(match[0]);
+        return false;
+      },
+    };
+    return;
+  }
+
+  // Legacy MESSAGE_PATTERNS registration is supported through V15 and removed in V16.
+  if (ChatLog?.MESSAGE_PATTERNS) ChatLog.MESSAGE_PATTERNS.award = pattern;
+  // The legacy hook cancels command-message creation on versions without CHAT_COMMANDS.
+  Hooks.on("chatMessage", (app, message) => Award.chatMessage(message));
+}
 
 export function registerCustomEnrichers() {
   CONFIG.TextEditor.enrichers.push({
@@ -81,24 +103,9 @@ export function registerWorldSettings() {
  * @param {EnrichmentOptions} options  Options provided to customize text enrichment.
  * @returns {HTMLElement|null}         An HTML link if the check could be built, otherwise null.
  */
-function parseConfig(match) {
-  const config = { _config: match, values: [] };
-  for (const part of match.match(/(?:[^\s"]+|"[^"]*")+/g)) {
-    if (!part) continue;
-    const [key, value] = part.split("=");
-    const valueLower = value?.toLowerCase();
-    if (value === undefined) config.values.push(key.replace(/(^"|"$)/g, ""));
-    else if (["true", "false"].includes(valueLower)) config[key] = valueLower === "true";
-    else if (Number.isNumeric(value)) config[key] = Number(value);
-    else config[key] = value.replace(/(^"|"$)/g, "");
-  }
-  return config;
-}
-
-
 async function enrichAward(match, options) {
   let { type, config, label } = match.groups;
-  config = parseConfig(config);
+  config = parseEnricherConfig(config);
   config._input = match[0];
   const command = config._config;
 
@@ -188,11 +195,12 @@ class Award extends FormApplication {
   * @param {array[actors]} destinations  text description to be displayed in chatMessage.
   */
   static async awardXP(amount, destinations) {
-    if (!amount || !destinations.length) return;
+    const xpAmount = Number(amount);
+    if (!xpAmount || !Number.isFinite(xpAmount) || !destinations.length) return;
     for (const destination of destinations) {
       try {
-        console.log(`Shadowdark Award XP - ${destination.name} - ${destination.system.level.xp}(starting) +  ${amount} (award) = ${destination.system.level.xp + amount} (total)`)
-        await destination.update({ 'system.level.xp': destination.system.level.xp + amount })
+        console.log(`Shadowdark Award XP - ${destination.name} - ${destination.system.level.xp}(starting) +  ${xpAmount} (award) = ${destination.system.level.xp + xpAmount} (total)`)
+        await destination.update({ 'system.level.xp': destination.system.level.xp + xpAmount })
       } catch (err) {
         ui.notifications.warn(destination.name + ": " + err.message);
       }
@@ -206,15 +214,18 @@ class Award extends FormApplication {
   * @param {array[actors]} destinations  text description to be displayed in chatMessage.
   */
   static async displayAwardMessages(amount, description, destinations) {
+    const trimmedDescription = description?.trim();
+    const message = trimmedDescription
+      ? game.i18n.format("ShadowdarkAXP.Award.Message", { award: amount, description: trimmedDescription })
+      : game.i18n.format("ShadowdarkAXP.Award.MessageNoDescription", { award: amount });
     const context = {
-      message: game.i18n.format("ShadowdarkAXP.Award.Message",
-        { award: amount, description: description }),
+      message: message,
       destinations: destinations
     }
     const content = await renderTemplate("modules/shadowdark-award-xp/templates/chat/party.hbs", context);
 
     const messageData = {
-      type: CONST.CHAT_MESSAGE_STYLES["OTHER"],
+      style: CONST.CHAT_MESSAGE_STYLES.OTHER,
       content: content,
       speaker: ChatMessage.getSpeaker({ actor: this.parent }),
       rolls: null,
@@ -276,7 +287,7 @@ class Award extends FormApplication {
 
 
   /**
-   * Use the `chatMessage` hook to determine if an award command was typed.
+  * Legacy chatMessage hook handler for Foundry versions without chat command registration.
    * @param {string} message   Text of the message being posted.
    * @returns {boolean|void}   Returns `false` to prevent the message from continuing to parse.
    */
@@ -298,23 +309,13 @@ class Award extends FormApplication {
     }
 
     try {
-      const { xp, description } = this.parseAwardCommand(message);
+      const { xp, description } = parseAwardCommand(message);
       const award = new game.shadowdark_awardxp.Award(null, { xp: parseInt(xp ?? DEFAULT_XP_AWARD), description: description });
       award.render(true);
 
     } catch (err) {
       ui.notifications.warn(err.message);
     }
-  }
-
-  /**
-   * Parse the award command and grant an award.
-   * @param {string} message  Award command typed in chat.
-   */
-  static parseAwardCommand(message) {
-    const command = message.replace(this.COMMAND_PATTERN, "");
-    let [full, xp, description] = command.match(this.VALUE_PATTERN) ?? [];
-    return { xp, description };
   }
 
   /**
