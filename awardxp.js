@@ -40,6 +40,7 @@ Hooks.once("init", async () => {
   }
   registerCustomEnrichers();
   registerWorldSettings();
+  registerAwardChatCommand();
 
 });
 
@@ -49,7 +50,26 @@ Hooks.once("ready", async () => {
 });
 
 
-Hooks.on("chatMessage", (app, message, data) => game.shadowdark_awardxp.Award.chatMessage(message));
+function registerAwardChatCommand() {
+  const ChatLog = foundry.applications?.sidebar?.tabs?.ChatLog ?? globalThis.ChatLog;
+  const pattern = /^\/award(?:\s+.*)?$/i;
+
+  if (ChatLog?.CHAT_COMMANDS) {
+    ChatLog.CHAT_COMMANDS.award = {
+      rgx: pattern,
+      fn: async (_command, match) => {
+        await Award.handleAward(match[0]);
+        return false;
+      },
+    };
+    return;
+  }
+
+  // Legacy MESSAGE_PATTERNS registration is supported through V15 and removed in V16.
+  if (ChatLog?.MESSAGE_PATTERNS) ChatLog.MESSAGE_PATTERNS.award = pattern;
+  // The legacy hook cancels command-message creation on versions without CHAT_COMMANDS.
+  Hooks.on("chatMessage", (app, message) => Award.chatMessage(message));
+}
 
 export function registerCustomEnrichers() {
   CONFIG.TextEditor.enrichers.push({
@@ -202,7 +222,7 @@ class Award extends FormApplication {
     const content = await renderTemplate("modules/shadowdark-award-xp/templates/chat/party.hbs", context);
 
     const messageData = {
-      type: CONST.CHAT_MESSAGE_STYLES["OTHER"],
+      style: CONST.CHAT_MESSAGE_STYLES.OTHER,
       content: content,
       speaker: ChatMessage.getSpeaker({ actor: this.parent }),
       rolls: null,
@@ -264,7 +284,7 @@ class Award extends FormApplication {
 
 
   /**
-   * Use the `chatMessage` hook to determine if an award command was typed.
+  * Legacy chatMessage hook handler for Foundry versions without chat command registration.
    * @param {string} message   Text of the message being posted.
    * @returns {boolean|void}   Returns `false` to prevent the message from continuing to parse.
    */

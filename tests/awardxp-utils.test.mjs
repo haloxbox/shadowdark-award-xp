@@ -7,10 +7,13 @@ import { parseAwardCommand, parseEnricherConfig } from "../awardxp-utils.mjs";
   /* -------------------------------------------- */
 
 const initHooks = new Map();
+const registeredHooks = new Map();
+const chatCommands = {};
+const legacyMessagePatterns = {};
 
 globalThis.Hooks = {
   once: (name, callback) => initHooks.set(name, callback),
-  on: () => undefined,
+  on: (name, callback) => registeredHooks.set(name, callback),
 };
 globalThis.FormApplication = class {
   static get defaultOptions() {
@@ -24,20 +27,38 @@ globalThis.FormApplication = class {
   getData() {
     return {};
   }
+
+  render(force) {
+    this.rendered = force;
+    return this;
+  }
 };
 globalThis.foundry = {
+  applications: { sidebar: { tabs: { ChatLog: { CHAT_COMMANDS: chatCommands } } } },
   utils: {
     mergeObject: (base, update) => ({ ...base, ...update }),
     expandObject: value => value,
   },
 };
 globalThis.CONFIG = { TextEditor: { enrichers: [] } };
+globalThis.CONST = { CHAT_MESSAGE_STYLES: { OTHER: 0 } };
 globalThis.document = { body: { addEventListener: () => undefined } };
+globalThis.renderTemplate = async () => "rendered award message";
+let createdChatMessage;
+globalThis.ChatMessage = {
+  getSpeaker: () => ({ alias: "Award XP" }),
+  create: async data => {
+    createdChatMessage = data;
+    return data;
+  },
+};
 globalThis.game = {
   folders: [],
+  user: { isGM: true },
+  i18n: { format: (_key, data) => `${data.award} XP: ${data.description}` },
   settings: { register: () => undefined },
 };
-globalThis.ui = { notifications: { warn: () => undefined } };
+globalThis.ui = { notifications: { error: () => undefined, warn: () => undefined } };
 
 
   /* -------------------------------------------- */
@@ -48,6 +69,48 @@ await import("../awardxp.js");
 await initHooks.get("init")();
 
 const Award = game.shadowdark_awardxp.Award;
+
+describe("Foundry chat command registration", () => {
+  it("registers /award and consumes it after opening the award dialog", async () => {
+    const command = chatCommands.award;
+    assert.ok(command.rgx.test("/award"));
+    assert.ok(command.rgx.test("/award 10 Treasure"));
+    assert.equal(command.rgx.test("/awardx 10 Treasure"), false);
+
+    let renderedOptions;
+    const originalRender = Award.prototype.render;
+    Award.prototype.render = function (force) {
+      renderedOptions = { force, options: this.options };
+    };
+
+    try {
+      const match = "/award 10 Dragon's treasure".match(command.rgx);
+      const result = await command.fn("award", match, {}, {});
+
+      assert.equal(result, false);
+      assert.equal(renderedOptions.force, true);
+      assert.equal(renderedOptions.options.xp, 10);
+      assert.equal(renderedOptions.options.description, "Dragon's treasure");
+    } finally {
+      Award.prototype.render = originalRender;
+    }
+  });
+
+  it("uses the legacy hook when ChatLog command registration is unavailable", async () => {
+    const chatLog = foundry.applications.sidebar.tabs.ChatLog;
+    delete chatLog.CHAT_COMMANDS;
+    chatLog.MESSAGE_PATTERNS = legacyMessagePatterns;
+
+    try {
+      await initHooks.get("init")();
+      assert.equal(legacyMessagePatterns.award.test("/award 3 Treasure"), true);
+      assert.equal(typeof registeredHooks.get("chatMessage"), "function");
+    } finally {
+      chatLog.CHAT_COMMANDS = chatCommands;
+      delete chatLog.MESSAGE_PATTERNS;
+    }
+  });
+});
 
 describe("parseAwardCommand", () => {
   it("parses an XP amount and description", () => {
@@ -182,6 +245,16 @@ describe("Award.awardXP", () => {
 
     assert.deepEqual(warnings, ["Broken: denied"]);
     assert.equal(succeedingActor.system.level.xp, 12);
+  });
+});
+
+describe("Award.displayAwardMessages", () => {
+  it("sets the chat style without overriding the system message type", async () => {
+    await Award.displayAwardMessages(5, "Treasure", []);
+
+    assert.equal(createdChatMessage.style, CONST.CHAT_MESSAGE_STYLES.OTHER);
+    assert.equal(Object.hasOwn(createdChatMessage, "type"), false);
+    assert.equal(createdChatMessage.content, "rendered award message");
   });
 });
 
